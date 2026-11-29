@@ -10,6 +10,7 @@ main{max-width:480px;margin:auto;padding:12px}
 section{background:#fff;border-radius:14px;padding:14px;margin-bottom:12px}
 #map{height:260px;border-radius:14px;margin-bottom:12px}
 #warn{background:#c62828;color:#fff;font-weight:700;font-size:1.25rem;text-align:center;padding:14px;border-radius:10px;margin-bottom:12px}
+.gm{display:block;margin-top:10px;padding:12px;border-radius:10px;background:#e3eeec;color:#00695c;font-weight:700;text-align:center;text-decoration:none}
 #alert{background:#ffd84d;font-weight:700}
 .big{font-size:1.6rem;font-weight:700}
 #qr svg{width:100%;max-width:260px;height:auto;display:block;margin:auto}
@@ -19,8 +20,8 @@ button{width:100%;padding:14px;border:0;border-radius:10px;background:#00695c;co
 <div id="app" hidden>
 <section id="alert" hidden>🚗 Atenção: seu embarque é a próxima parada!</section>
 <div id="map"></div>
-<section><div id="l1"></div><div class="big" id="t1"></div><small id="a1"></small></section>
-<section><div>Chegada ao destino</div><div class="big" id="t2"></div><small id="a2"></small></section>
+<section><div id="l1"></div><div class="big" id="t1"></div><small id="a1"></small><a class="gm" id="g1" target="_blank" rel="noopener noreferrer">📍 Ver embarque no Google Maps</a></section>
+<section><div>Chegada ao destino</div><div class="big" id="t2"></div><small id="a2"></small><a class="gm" id="g2" target="_blank" rel="noopener noreferrer">📍 Ver destino no Google Maps</a></section>
 <section><div id="warn">⚠️ Pagar somente no embarque</div><div>Pagamento via Pix</div><div class="big" id="val"></div><div id="qr"></div><p><button id="copy">Copiar Pix Copia e Cola</button></p></section>
 <small id="upd"></small>
 </div></main>
@@ -41,6 +42,7 @@ function pix(key,name,city,amount){
     f("54",Number(amount).toFixed(2))+f("58","BR")+f("59",clean(name,25))+f("60",clean(city,15))+f("62",f("05","***"))+"6304";
   return p+crc16(p);
 }
+const gmaps=s=>"https://www.google.com/maps/search/?api=1&query="+s.lat+","+s.lng;
 function eta(s){
   if(s.done) return "Concluído ✓";
   if(!s.eta) return "Calculando...";
@@ -55,12 +57,13 @@ function show(d){
   $("alert").hidden=!(d.next&&d.location_at);
   $("l1").textContent="Olá, "+d.name+". Chegada ao seu embarque";
   $("t1").textContent=eta(a);$("a1").textContent=a.address;$("t2").textContent=eta(b);$("a2").textContent=b.address;
+  $("g1").href=gmaps(a);$("g2").href=gmaps(b);
   $("val").textContent=Number(d.amount).toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
   const c=pix(d.pix_key,d.pix_name,d.pix_city,d.amount);
   if(c!==code){code=c;const q=qrcode(0,"M");q.addData(c);q.make();$("qr").innerHTML=q.createSvgTag({cellSize:4,margin:16,scalable:true})}
   if(!map){
     map=L.map("map");L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{attribution:"© OpenStreetMap"}).addTo(map);
-    marks=[[a,"Embarque"],[b,"Destino"]].map(([s,n])=>L.marker([s.lat,s.lng]).addTo(map).bindTooltip(n,{permanent:true}));
+    marks=[[a,"Embarque"],[b,"Destino"]].map(([s,n])=>L.marker([s.lat,s.lng],{title:n+": abrir no Google Maps"}).addTo(map).bindTooltip(n,{permanent:true,interactive:true}).on("click",()=>{const w=window.open(gmaps(s),"_blank");if(w)w.opener=null;else location.href=gmaps(s)}));
     map.fitBounds(L.featureGroup(marks).getBounds().pad(.4));
   }
   if(d.lat!=null){
