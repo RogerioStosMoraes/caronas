@@ -11,6 +11,7 @@ import android.webkit.*;
 import android.widget.Toast;
 import org.json.JSONObject;
 import java.util.concurrent.*;
+import java.util.regex.Matcher;
 
 public class MainActivity extends Activity {
   private static final String BASE = "https://rogeriostosmoraes.github.io/caronas/app/";
@@ -35,8 +36,8 @@ public class MainActivity extends Activity {
     setContentView(web);
     try {
       String html = asset("motorista.html")
-          .replace("/*LEAFLET_CSS*/", asset("leaflet.css"))
-          .replace("/*LEAFLET_JS*/", asset("leaflet.js"));
+          .replaceFirst("(?s)<!--LEAFLET-->.*?<!--/LEAFLET-->", Matcher.quoteReplacement(
+              "<style>" + asset("leaflet.css") + "</style><script>" + asset("leaflet.js") + "</script>"));
       web.loadDataWithBaseURL(BASE, html, "text/html", "UTF-8", null);
     } catch (Exception e) { throw new RuntimeException(e); }
   }
@@ -75,7 +76,6 @@ public class MainActivity extends Activity {
   private final class Bridge {
     @JavascriptInterface public void login(String id, String email, String pass) { async(id, () -> Api.login(MainActivity.this, email, pass)); }
     @JavascriptInterface public void rest(String id, String m, String path, String body) { async(id, () -> Api.rest(MainActivity.this, m, path, body)); }
-    @JavascriptInterface public void geocode(String id, String q) { async(id, () -> { Thread.sleep(1100); return Api.geocode(q); }); }
     @JavascriptInterface public void route(String id, String c) { async(id, () -> Api.route(c)); }
     @JavascriptInterface public boolean logged() { return Api.prefs(MainActivity.this).contains("refresh"); }
     @JavascriptInterface public void logout() { stop(); Api.prefs(MainActivity.this).edit().clear().apply(); }

@@ -9,6 +9,7 @@ body{margin:0;font-family:system-ui,sans-serif;background:#f2f4f5;color:#17212b}
 main{max-width:480px;margin:auto;padding:12px}
 section{background:#fff;border-radius:14px;padding:14px;margin-bottom:12px}
 #map{height:260px;border-radius:14px;margin-bottom:12px}
+#warn{background:#c62828;color:#fff;font-weight:700;font-size:1.25rem;text-align:center;padding:14px;border-radius:10px;margin-bottom:12px}
 #alert{background:#ffd84d;font-weight:700}
 .big{font-size:1.6rem;font-weight:700}
 #qr svg{width:100%;max-width:260px;height:auto;display:block;margin:auto}
@@ -20,7 +21,7 @@ button{width:100%;padding:14px;border:0;border-radius:10px;background:#00695c;co
 <div id="map"></div>
 <section><div id="l1"></div><div class="big" id="t1"></div><small id="a1"></small></section>
 <section><div>Chegada ao destino</div><div class="big" id="t2"></div><small id="a2"></small></section>
-<section><div>Pagamento via Pix</div><div class="big" id="val"></div><div id="qr"></div><p><button id="copy">Copiar Pix Copia e Cola</button></p></section>
+<section><div id="warn">⚠️ Pagar somente no embarque</div><div>Pagamento via Pix</div><div class="big" id="val"></div><div id="qr"></div><p><button id="copy">Copiar Pix Copia e Cola</button></p></section>
 <small id="upd"></small>
 </div></main>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>

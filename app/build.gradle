@@ -4,5 +4,9 @@ android {
   compileSdk 34
   defaultConfig { applicationId "br.caronas.motorista"; minSdk 26; targetSdk 34
     versionCode((System.getenv("GITHUB_RUN_NUMBER") ?: "1") as int); versionName "1.0" }
+  // a tela do motorista e a mesma da versao web (arquivo na raiz)
+  sourceSets { main { assets.srcDirs += "$buildDir/web" } }
   compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }
+tasks.register("copyWeb", Copy) { from rootProject.file("motorista.html"); into "$buildDir/web" }
+preBuild.dependsOn "copyWeb"

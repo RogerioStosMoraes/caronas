@@ -50,11 +50,6 @@ final class Api {
     return r;
   }
 
-  static Result geocode(String address) throws Exception {
-    return http("GET", "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=br&q="
-        + URLEncoder.encode(address, "UTF-8"), null, null);
-  }
-
   /** coords no formato lng,lat;lng,lat */
   static Result route(String coords) throws Exception {
     return http("GET", "https://router.project-osrm.org/route/v1/driving/" + coords
