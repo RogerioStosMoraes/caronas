@@ -55,3 +55,6 @@ language sql security definer set search_path = public as $$
 $$;
 revoke all on function passenger_view(uuid) from public;
 grant execute on function passenger_view(uuid) to anon, authenticated;
+
+-- Acesso do motorista logado (as regras de linha continuam valendo)
+grant select, insert, update, delete on public.rides, public.stops, public.passengers to authenticated;
