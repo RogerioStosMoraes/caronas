@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>/*LEAFLET_CSS*/</style>
+<style>
+body{margin:0;font-family:sans-serif;background:#f2f4f5;color:#17212b}
+main{padding:12px}section{background:#fff;border-radius:14px;padding:14px;margin-bottom:12px}
+input{box-sizing:border-box;width:100%;padding:12px;margin:4px 0;border:1px solid #bbc;border-radius:8px;font-size:1rem}
+button{width:100%;padding:13px;margin:4px 0;border:0;border-radius:10px;background:#00695c;color:#fff;font-size:1rem}
+button.alt{background:#e3eeec;color:#00695c}button:disabled{opacity:.5}
+.row{display:flex;gap:6px}#map{height:260px;border-radius:14px;margin-bottom:12px}
+.next{border:3px solid #00695c}.big{font-size:1.3rem;font-weight:700}h2{font-size:1.1rem}
+</style></head><body><main id="main"></main>
+<script>/*LEAFLET_JS*/</script>
+<script>
+const PAGE="https://rogeriostosmoraes.github.io/caronas/passageiro.html";
+const $=id=>document.getElementById(id), main=$("main");
+const esc=s=>String(s).replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";");
+const money=v=>Number(v).toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
+const waiting={};let n=0,map,car,timer,state;
+window.done=(id,status,body)=>{const w=waiting[id];delete waiting[id];if(w)w({status,body})};
+const call=(name,...a)=>new Promise(ok=>{const id="c"+(++n);waiting[id]=ok;Android[name](id,...a)});
+async function db(method,path,body){
+  const r=await call("rest",method,path,body?JSON.stringify(body):"");
+  if(r.status===401){login();throw new Error("Entre novamente.")}
+  if(r.status<200||r.status>=300) throw new Error(r.status?"Erro no banco ("+r.status+")":"Sem conexão.");
+  return r.body?JSON.parse(r.body):null;
+}
+function clear(){clearInterval(timer);if(map){map.remove();map=null}car=null;scrollTo(0,0)}
+const fail=e=>alert(e.message);
+const on=(id,fn)=>$(id).onclick=async e=>{const b=e.currentTarget;b.disabled=true;try{await fn()}catch(x){fail(x)}b.disabled=false};
+
+function login(){
+  clear();
+  main.innerHTML='<section><h2>Entrar</h2><input id="em" type="email" placeholder="E-mail"><input id="pw" type="password" placeholder="Senha"><button id="go">Entrar</button></section>';
+  on("go",async()=>{const r=await call("login",$("em").value.trim(),$("pw").value);if(r.status!==200)throw new Error(r.status?"E-mail ou senha inválidos.":"Sem conexão.");await home()});
+}
+async function home(){
+  clear();main.innerHTML="<section>Carregando...</section>";
+  try{
+    const rides=await db("GET","rides?active=is.true&limit=1");
+    if(!rides.length) return create();
+    const id=rides[0].id;
+    const [stops,pax]=await Promise.all([db("GET","stops?ride_id=eq."+id+"&order=seq"),db("GET","passengers?ride_id=eq."+id+"&order=name")]);
+    state={ride:rides[0],stops,pax};trip();
+  }catch(e){
+    if($("em"))return;
+    main.innerHTML='<section>'+esc(e.message)+'<button id="again">Tentar de novo</button></section>';on("again",home);
+  }
+}
+
+// ---------- cadastro ----------
+let draft={pax:[],stops:null};
+const saved=k=>localStorage.getItem(k)||"";
+function create(){
+  clear();
+  const f=(i,p,v,t)=>'<input id="'+i+'" placeholder="'+p+'" value="'+esc(v||"")+'" type="'+(t||"text")+'">';
+  let h='<section><h2>Nova viagem: seu Pix</h2>'+f("pk","Chave Pix (telefone com +55)",saved("pk"))+f("pn","Nome do recebedor",saved("pn"))+f("pc","Cidade",saved("pc"))+'</section>';
+  h+='<section><h2>Passageiros ('+draft.pax.length+')</h2>'+draft.pax.map((p,i)=>'<p><b>'+esc(p.name)+'</b> · '+money(p.amount)+'<br>'+esc(p.from)+' → '+esc(p.to)+'<button class="alt" data-del="'+i+'">Remover</button></p>').join("")+
+    f("nm","Nome")+f("ph","Telefone com DDD","","tel")+f("vl","Valor (ex.: 35,00)","","text")+f("fr","Embarque: rua, número, cidade")+f("to","Destino: rua, número, cidade")+'<button class="alt" id="add">Adicionar passageiro</button></section>';
+  h+='<button id="find">Localizar endereços e montar rota</button><div id="order"></div><button class="alt" id="out">Sair da conta</button>';
+  main.innerHTML=h;
+  ["pk","pn","pc"].forEach(i=>$(i).oninput=()=>localStorage.setItem(i,$(i).value.trim()));
+  document.querySelectorAll("[data-del]").forEach(b=>b.onclick=()=>{draft.pax.splice(+b.dataset.del,1);draft.stops=null;create()});
+  on("add",async()=>{
+    const v=i=>$(i).value.trim(),amount=Number(v("vl").replace(/\./g,"").replace(",",".")),phone=v("ph").replace(/\D/g,"");
+    if(!v("nm")||!v("fr")||!v("to")||!(amount>0)||phone.length<10) throw new Error("Preencha nome, telefone com DDD, valor e os dois endereços.");
+    draft.pax.push({name:v("nm"),phone,amount,from:v("fr"),to:v("to")});draft.stops=null;create();
+  });
+  on("find",async()=>{
+    if(!draft.pax.length) throw new Error("Adicione ao menos um passageiro.");
+    const list=[...new Set([...draft.pax.map(p=>p.from),...draft.pax.map(p=>p.to)])],stops=[];
+    for(const a of list){
+      const r=await call("geocode",a),j=r.status===200?JSON.parse(r.body):[];
+      if(!j.length) throw new Error("Endereço não encontrado: "+a);
+      stops.push({address:a,found:j[0].display_name,lat:+j[0].lat,lng:+j[0].lon});
+    }
+    draft.stops=stops;order();
+  });
+  on("out",async()=>{Android.logout();login()});
+  if(draft.stops) order();
+}
+function order(){
+  const s=draft.stops;
+  $("order").innerHTML='<section><h2>Ordem das paradas</h2>Confira os locais encontrados.<div id="map"></div>'+s.map((x,i)=>'<p><b>'+(i+1)+'. '+esc(x.address)+'</b><br><small>'+esc(x.found)+'</small></p><div class="row"><button class="alt" data-m="'+i+',-1">▲</button><button class="alt" data-m="'+i+',1">▼</button></div>').join("")+'<button id="save">Criar viagem</button></section>';
+  if(map)map.remove();drawMap(s);
+  document.querySelectorAll("[data-m]").forEach(b=>b.onclick=()=>{const [i,d]=b.dataset.m.split(",").map(Number),j=i+d;if(j<0||j>=s.length)return;[s[i],s[j]]=[s[j],s[i]];order()});
+  on("save",async()=>{
+    const at=a=>s.findIndex(x=>x.address===a),pk=saved("pk"),pn=saved("pn"),pc=saved("pc");
+    if(!pk||!pn||!pc) throw new Error("Preencha os dados do Pix.");
+    if(draft.pax.some(p=>at(p.from)>=at(p.to))) throw new Error("O embarque de cada passageiro precisa vir antes do destino.");
+    const [ride]=await db("POST","rides",{pix_key:pk,pix_name:pn,pix_city:pc});
+    try{
+      const rows=await db("POST","stops",s.map((x,i)=>({ride_id:ride.id,seq:i+1,address:x.address,lat:x.lat,lng:x.lng})));
+      const idOf=a=>rows.find(r=>r.seq===at(a)+1).id;
+      await db("POST","passengers",draft.pax.map(p=>({ride_id:ride.id,name:p.name,phone:p.phone,amount:p.amount,pickup_stop:idOf(p.from),dropoff_stop:idOf(p.to)})));
+    }catch(e){await db("DELETE","rides?id=eq."+ride.id);throw e}
+    draft={pax:[],stops:null};await home();
+  });
+}
+async function drawMap(stops){
+  map=L.map("map");const m=map;
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{attribution:"© OpenStreetMap"}).addTo(m);
+  const marks=stops.map((s,i)=>L.marker([s.lat,s.lng]).addTo(m).bindTooltip(String(i+1),{permanent:true}));
+  m.fitBounds(L.featureGroup(marks).getBounds().pad(.3));
+  if(stops.length<2)return;
+  const r=await call("route",stops.map(s=>s.lng+","+s.lat).join(";"));
+  if(r.status===200&&map===m)L.geoJSON(JSON.parse(r.body).routes[0].geometry).addTo(m);
+}
+
+// ---------- viagem em andamento ----------
+function link(p){
+  const phone=p.phone.length<=11?"55"+p.phone:p.phone;
+  return "https://wa.me/"+phone+"?text=";
+}
+function minutes(s){
+  if(!s.eta)return "Tempo estimado: aguardando GPS";
+  const m=Math.max(0,Math.round((new Date(s.eta)-Date.now())/60000));
+  return "Tempo estimado: "+m+" min";
+}
+function trip(){
+  clear();
+  const {ride,stops,pax}=state,next=stops.find(s=>!s.done_at);
+  const names=(s,k)=>pax.filter(p=>p[k]===s.id).map(p=>esc(p.name)).join(", ");
+  let h='<button id="gps"></button><div id="map"></div>';
+  h+=stops.map((s,i)=>{
+    const isNext=next&&s.id===next.id,a=names(s,"pickup_stop"),b=names(s,"dropoff_stop");
+    return '<section class="'+(isNext?"next":"")+'"><b>'+(i+1)+'. '+esc(s.address)+'</b>'+(a?'<p>⬆️ Embarca: <b>'+a+'</b></p>':'')+(b?'<p>⬇️ Desembarca: <b>'+b+'</b></p>':'')+
+      (s.done_at?'Concluída ✓':'<div class="'+(isNext?"big":"")+'" data-eta="'+s.id+'">'+minutes(s)+'</div><button data-waze="'+i+'">Abrir no Waze</button>'+(isNext?'<button class="alt" id="ok">Concluir parada</button>':''))+'</section>';
+  }).join("");
+  h+='<section><h2>Passageiros</h2>'+pax.map((p,i)=>'<p><b>'+esc(p.name)+'</b> · '+money(p.amount)+'</p><button data-send="'+i+'">Enviar link no WhatsApp</button><button class="alt" data-warn="'+i+'">Avisar: embarque é o próximo</button>').join("")+'</section><button class="alt" id="end">Encerrar viagem</button>';
+  main.innerHTML=h;drawMap(stops);
+  const gps=()=>$("gps").textContent=Android.tracking()?"📍 Compartilhando (toque para pausar)":"Iniciar compartilhamento da localização";
+  gps();on("gps",async()=>{Android.tracking()?Android.stop():Android.start(ride.id);setTimeout(gps,800)});
+  document.querySelectorAll("[data-waze]").forEach(b=>b.onclick=()=>{const s=stops[+b.dataset.waze];Android.open("https://waze.com/ul?ll="+s.lat+","+s.lng+"&navigate=yes")});
+  document.querySelectorAll("[data-send]").forEach(b=>b.onclick=()=>{const p=pax[+b.dataset.send];Android.open(link(p)+encodeURIComponent("Olá, "+p.name+"! Acompanhe sua carona e veja o Pix: "+PAGE+"#t="+p.token))});
+  document.querySelectorAll("[data-warn]").forEach(b=>b.onclick=async()=>{try{const p=pax[+b.dataset.warn];await db("PATCH","passengers?id=eq."+p.id,{alerted_at:new Date().toISOString()});Android.open(link(p)+encodeURIComponent("Olá, "+p.name+"! Seu embarque é a próxima parada. "+PAGE+"#t="+p.token))}catch(e){fail(e)}});
+  if(next)on("ok",async()=>{if(!confirm("Concluir esta parada?"))return;await db("PATCH","stops?id=eq."+next.id,{done_at:new Date().toISOString()});await home()});
+  on("end",async()=>{if(!confirm("Encerrar a viagem? Os links deixam de mostrar a localização."))return;await db("PATCH","rides?id=eq."+ride.id,{active:false});Android.stop();await home()});
+  timer=setInterval(async()=>{
+    gps();
+    const p=Android.position();
+    if(p&&map){const pos=p.split(",").map(Number);if(!car)car=L.circleMarker(pos,{radius:9,color:"#d32f2f",fillOpacity:1}).addTo(map);car.setLatLng(pos)}
+    try{(await db("GET","stops?ride_id=eq."+ride.id)).forEach(s=>{const e=document.querySelector('[data-eta="'+s.id+'"]');if(e)e.textContent=minutes(s)})}catch(e){}
+  },10000);
+}
+Android.logged()?home():login();
+</script></body></html>

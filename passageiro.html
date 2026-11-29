@@ -27,7 +27,7 @@ button{width:100%;padding:14px;border:0;border-radius:10px;background:#00695c;co
 <script src="https://unpkg.com/qrcode-generator@1.4.4/qrcode.js"></script>
 <script>
 // Preencher com os dados do projeto Supabase (chave publica "anon")
-const SUPABASE_URL = "", SUPABASE_ANON_KEY = "";
+const SUPABASE_URL = "https://keqfclsniqmakdxkgehg.supabase.co", SUPABASE_ANON_KEY = "sb_publishable_o0V-vEwPNCxw0eMa_c-Nug_bjznUO49";
 const $ = id => document.getElementById(id);
 const token = new URLSearchParams(location.hash.slice(1)).get("t");
 
@@ -51,7 +51,7 @@ function show(d){
   if(!d||!d.active){$("app").hidden=true;$("msg").hidden=false;$("msg").textContent=d?"Esta viagem foi encerrada.":"Link inválido.";return}
   $("msg").hidden=true;$("app").hidden=false;
   const a=d.pickup,b=d.dropoff;
-  $("alert").hidden=!d.next;
+  $("alert").hidden=!(d.next&&d.location_at);
   $("l1").textContent="Olá, "+d.name+". Chegada ao seu embarque";
   $("t1").textContent=eta(a);$("a1").textContent=a.address;$("t2").textContent=eta(b);$("a2").textContent=b.address;
   $("val").textContent=Number(d.amount).toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
