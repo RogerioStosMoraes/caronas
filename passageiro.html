@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Sua carona</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+body{margin:0;font-family:system-ui,sans-serif;background:#f2f4f5;color:#17212b}
+main{max-width:480px;margin:auto;padding:12px}
+section{background:#fff;border-radius:14px;padding:14px;margin-bottom:12px}
+#map{height:260px;border-radius:14px;margin-bottom:12px}
+#alert{background:#ffd84d;font-weight:700}
+.big{font-size:1.6rem;font-weight:700}
+#qr svg{width:100%;max-width:260px;height:auto;display:block;margin:auto}
+button{width:100%;padding:14px;border:0;border-radius:10px;background:#00695c;color:#fff;font-size:1rem}
+</style></head><body><main>
+<section id="msg">Carregando...</section>
+<div id="app" hidden>
+<section id="alert" hidden>🚗 Atenção: seu embarque é a próxima parada!</section>
+<div id="map"></div>
+<section><div id="l1"></div><div class="big" id="t1"></div><small id="a1"></small></section>
+<section><div>Chegada ao destino</div><div class="big" id="t2"></div><small id="a2"></small></section>
+<section><div>Pagamento via Pix</div><div class="big" id="val"></div><div id="qr"></div><p><button id="copy">Copiar Pix Copia e Cola</button></p></section>
+<small id="upd"></small>
+</div></main>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/qrcode-generator@1.4.4/qrcode.js"></script>
+<script>
+// Preencher com os dados do projeto Supabase (chave publica "anon")
+const SUPABASE_URL = "", SUPABASE_ANON_KEY = "";
+const $ = id => document.getElementById(id);
+const token = new URLSearchParams(location.hash.slice(1)).get("t");
+
+function crc16(s){let c=0xFFFF;for(const ch of s){c^=ch.charCodeAt(0)<<8;for(let i=0;i<8;i++)c=(c&0x8000?(c<<1)^0x1021:c<<1)&0xFFFF}return c.toString(16).toUpperCase().padStart(4,"0")}
+const f=(id,v)=>id+String(v.length).padStart(2,"0")+v;
+const clean=(s,n)=>s.normalize("NFD").replace(/[^A-Za-z0-9 ]/g,"").slice(0,n);
+// Chave: e-mail, CPF/CNPJ so com numeros, telefone com +55, ou chave aleatoria
+function pix(key,name,city,amount){
+  const p=f("00","01")+f("26",f("00","br.gov.bcb.pix")+f("01",key))+f("52","0000")+f("53","986")+
+    f("54",Number(amount).toFixed(2))+f("58","BR")+f("59",clean(name,25))+f("60",clean(city,15))+f("62",f("05","***"))+"6304";
+  return p+crc16(p);
+}
+function eta(s){
+  if(s.done) return "Concluído ✓";
+  if(!s.eta) return "Calculando...";
+  const m=Math.max(0,Math.round((new Date(s.eta)-Date.now())/60000));
+  return m<1?"Chegando":"cerca de "+m+" min";
+}
+let map,car,marks,code;
+function show(d){
+  if(!d||!d.active){$("app").hidden=true;$("msg").hidden=false;$("msg").textContent=d?"Esta viagem foi encerrada.":"Link inválido.";return}
+  $("msg").hidden=true;$("app").hidden=false;
+  const a=d.pickup,b=d.dropoff;
+  $("alert").hidden=!d.next;
+  $("l1").textContent="Olá, "+d.name+". Chegada ao seu embarque";
+  $("t1").textContent=eta(a);$("a1").textContent=a.address;$("t2").textContent=eta(b);$("a2").textContent=b.address;
+  $("val").textContent=Number(d.amount).toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
+  const c=pix(d.pix_key,d.pix_name,d.pix_city,d.amount);
+  if(c!==code){code=c;const q=qrcode(0,"M");q.addData(c);q.make();$("qr").innerHTML=q.createSvgTag({cellSize:4,margin:16,scalable:true})}
+  if(!map){
+    map=L.map("map");L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{attribution:"© OpenStreetMap"}).addTo(map);
+    marks=[[a,"Embarque"],[b,"Destino"]].map(([s,n])=>L.marker([s.lat,s.lng]).addTo(map).bindTooltip(n,{permanent:true}));
+    map.fitBounds(L.featureGroup(marks).getBounds().pad(.4));
+  }
+  if(d.lat!=null){
+    const pos=[d.lat,d.lng];
+    if(!car){car=L.circle(pos,{radius:500,color:"#00695c"}).addTo(map);map.fitBounds(L.featureGroup([car,marks[a.done?1:0]]).getBounds().pad(.3))}
+    car.setLatLng(pos);
+  }
+  $("upd").textContent=d.location_at?"Localização aproximada, atualizada às "+new Date(d.location_at).toLocaleTimeString("pt-BR"):"Aguardando localização do motorista";
+}
+$("copy").onclick=()=>navigator.clipboard.writeText(code).then(()=>$("copy").textContent="Código copiado ✓",()=>prompt("Copie o código:",code));
+const soon=m=>new Date(Date.now()+m*60000).toISOString();
+async function load(){
+  if(location.hash==="#demo") return show({active:true,name:"Passageiro Exemplo",amount:35,pix_key:"demo@exemplo.invalid",pix_name:"Demonstracao",pix_city:"Sao Paulo",lat:-23.56,lng:-46.66,location_at:soon(0),next:true,
+    pickup:{address:"Ponto de embarque (exemplo)",lat:-23.55,lng:-46.63,eta:soon(12)},dropoff:{address:"Destino (exemplo)",lat:-23.18,lng:-46.89,eta:soon(75)}});
+  if(!token) return show(null);
+  try{
+    const r=await fetch(SUPABASE_URL+"/rest/v1/rpc/passenger_view",{method:"POST",headers:{apikey:SUPABASE_ANON_KEY,"Content-Type":"application/json"},body:JSON.stringify({p_token:token})});
+    if(!r.ok) throw 0;
+    show(await r.json());
+  }catch(e){$("msg").hidden=false;$("msg").textContent="Sem conexão. Tentando novamente..."}
+}
+load();setInterval(load,15000);
+</script></body></html>
