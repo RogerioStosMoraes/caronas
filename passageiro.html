@@ -51,7 +51,7 @@ function eta(s){
 }
 let map,car,marks,code;
 function show(d){
-  if(!d||!d.active){$("app").hidden=true;$("msg").hidden=false;$("msg").textContent=d?"Esta viagem foi encerrada.":"Link inválido.";return}
+  if(!d||!d.active){$("app").hidden=true;$("msg").hidden=false;$("msg").textContent=d?"Esta viagem foi encerrada.":"Link inválido ou carona cancelada.";return}
   $("msg").hidden=true;$("app").hidden=false;
   const a=d.pickup,b=d.dropoff;
   $("alert").hidden=!(d.next&&d.location_at);

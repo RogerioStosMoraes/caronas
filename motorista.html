@@ -89,19 +89,14 @@ function create(){
   clear();
   const f=(i,p,v,t)=>'<input id="'+i+'" placeholder="'+p+'" value="'+esc(v||"")+'" type="'+(t||"text")+'">';
   let h='<section><h2>Nova viagem: seu Pix</h2>'+f("pk","Chave Pix (telefone com +55)",saved("pk"))+f("pn","Nome do recebedor",saved("pn"))+f("pc","Cidade",saved("pc"))+'</section>';
-  h+='<section><h2>Passageiros ('+draft.pax.length+')</h2>'+draft.pax.map((p,i)=>'<p><b>'+esc(p.name)+'</b> · '+money(p.amount)+'<br>'+esc(p.from)+' → '+esc(p.to)+'<button class="alt" data-del="'+i+'">Remover</button></p>').join("")+
-    f("nm","Nome")+f("ph","Telefone com DDD","","tel")+f("vl","Valor (ex.: 35,00)","","text")+'<p><b>Embarque</b></p>'+f("fr","Nome do local (ex.: Metrô Tietê)")+f("frc","Coordenadas: -23.516000, -46.625000")+'<p><b>Destino</b></p>'+f("to","Nome do local")+f("toc","Coordenadas: latitude, longitude")+'<small>No Google Maps, toque e segure o ponto (no computador, botão direito) e copie as coordenadas.</small>'+'<button class="alt" id="add">Adicionar passageiro</button></section>';
+  h+='<section><h2>Passageiros ('+draft.pax.length+')</h2>'+draft.pax.map((p,i)=>'<p><b>'+esc(p.name)+'</b> · '+money(p.amount)+'<br>'+esc(p.from)+' → '+esc(p.to)+'<button class="alt" data-clone="'+i+'">Clonar</button><button class="alt" data-del="'+i+'">Remover</button></p>').join("")+
+paxFields()+'<button class="alt" id="add">Adicionar passageiro</button></section>';
   h+='<button id="find">Montar rota</button><div id="order"></div><button class="alt" id="out">Sair da conta</button>';
   main.innerHTML=h;
   ["pk","pn","pc"].forEach(i=>$(i).oninput=()=>localStorage.setItem(i,$(i).value.trim()));
   document.querySelectorAll("[data-del]").forEach(b=>b.onclick=()=>{draft.pax.splice(+b.dataset.del,1);draft.stops=null;create()});
-  on("add",async()=>{
-    const v=i=>$(i).value.trim(),amount=Number(v("vl").replace(/\./g,"").replace(",",".")),phone=v("ph").replace(/\D/g,"");
-    if(!v("nm")||!v("fr")||!v("to")||!(amount>0)||phone.length<10) throw new Error("Preencha nome, telefone com DDD, valor e os nomes dos dois locais.");
-    const a=coords(v("frc")),b=coords(v("toc"));
-    if(!a||!b) throw new Error("Coordenadas inválidas. Use o formato: -23.550520, -46.633308");
-    draft.pax.push({name:v("nm"),phone,amount,from:v("fr"),to:v("to"),a,b});draft.stops=null;create();
-  });
+  document.querySelectorAll("[data-clone]").forEach(b=>b.onclick=()=>clonePax(draft.pax[+b.dataset.clone]));
+  on("add",async()=>{draft.pax.push(readPax());draft.stops=null;create()});
   on("find",async()=>{
     if(!draft.pax.length) throw new Error("Adicione ao menos um passageiro.");
     const found=new Map();
@@ -140,6 +135,72 @@ async function drawMap(stops){
   if(r.status===200&&map===m)L.geoJSON(JSON.parse(r.body).routes[0].geometry).addTo(m);
 }
 
+// ---------- formulario de passageiro ----------
+function field(i,p,v,t){return '<input id="'+i+'" placeholder="'+p+'" value="'+esc(v||"")+'" type="'+(t||"text")+'">'}
+function paxFields(){
+  return field("nm","Nome")+field("ph","Telefone com DDD","","tel")+field("vl","Valor (ex.: 35,00)")+'<p><b>Embarque</b></p>'+field("fr","Nome do local (ex.: Metrô Tietê)")+field("frc","Coordenadas: -23.516000, -46.625000")+'<p><b>Destino</b></p>'+field("to","Nome do local")+field("toc","Coordenadas: latitude, longitude")+'<small>No Google Maps, toque e segure o ponto (no computador, botão direito) e copie as coordenadas.</small>';
+}
+function readPax(){
+  const v=i=>$(i).value.trim(),amount=Number(v("vl").replace(/\./g,"").replace(",",".")),phone=v("ph").replace(/\D/g,"");
+  if(!v("nm")||!v("fr")||!v("to")||!(amount>0)||phone.length<10) throw new Error("Preencha nome, telefone com DDD, valor e os nomes dos dois locais.");
+  const a=coords(v("frc")),b=coords(v("toc"));
+  if(!a||!b) throw new Error("Coordenadas inválidas. Use o formato: -23.550520, -46.633308");
+  if(key(a)===key(b)) throw new Error("Embarque e destino precisam ser pontos diferentes.");
+  return{name:v("nm"),phone,amount,from:v("fr"),to:v("to"),a,b};
+}
+// copia trajeto e valor; ficam em branco so nome e telefone
+function clonePax(p){
+  const text=c=>c.lat.toFixed(6)+", "+c.lng.toFixed(6);
+  const v={nm:"",ph:"",vl:Number(p.amount).toFixed(2).replace(".",","),fr:p.from,frc:text(p.a),to:p.to,toc:text(p.b)};
+  for(const i in v)$(i).value=v[i];
+  $("nm").scrollIntoView({block:"center"});$("nm").focus();
+}
+
+// ---------- alterar viagem criada ----------
+async function load(id){
+  const [stops,pax]=await Promise.all([db("GET","stops?ride_id=eq."+id+"&order=seq"),db("GET","passengers?ride_id=eq."+id+"&order=name")]);
+  return{stops,pax};
+}
+const validOrder=(list,pax)=>pax.every(p=>{const a=list.findIndex(s=>s.id===p.pickup_stop),b=list.findIndex(s=>s.id===p.dropoff_stop);return a<0||b<0||a<b});
+// grava a ordem das paradas pendentes (numeros novos, sem colidir com os atuais)
+async function saveOrder(ride,list,all){
+  const base=Math.max(0,...all.map(s=>s.seq))+1;
+  for(let i=0;i<list.length;i++) await db("PATCH","stops?id=eq."+list[i].id,{seq:base+i,eta:null});
+  await db("PATCH","passengers?ride_id=eq."+ride,{alerted_at:null});
+}
+async function addPax(ride,p){
+  const {stops,pax}=await load(ride),pending=stops.filter(s=>!s.done_at),created=[];
+  let seq=Math.max(0,...stops.map(s=>s.seq));
+  const same=c=>pending.find(s=>key(s)===key(c));
+  const make=async(address,c)=>{const [s]=await db("POST","stops",{ride_id:ride,seq:++seq,address,lat:c.lat,lng:c.lng});created.push(s);return s};
+  try{
+    const oldA=same(p.a),oldB=same(p.b);
+    const a=oldA||await make(p.from,p.a),b=oldB||await make(p.to,p.b);
+    const list=[...pending];
+    if(!oldA){const i=oldB?list.indexOf(oldB):list.length;list.splice(i,0,a)}
+    if(!oldB)list.push(b);
+    else if(list.indexOf(a)>list.indexOf(b)){list.splice(list.indexOf(b),1);list.splice(list.indexOf(a)+1,0,b)}
+    const row={ride_id:ride,name:p.name,phone:p.phone,amount:p.amount,pickup_stop:a.id,dropoff_stop:b.id};
+    if(!validOrder(list,[...pax,row])) throw new Error("Este trajeto conflita com a ordem das paradas. Ajuste a ordem com as setas e tente de novo.");
+    await saveOrder(ride,list,[...stops,...created]);
+    await db("POST","passengers",row);
+  }catch(e){for(const s of created)await db("DELETE","stops?id=eq."+s.id).catch(()=>{});throw e}
+}
+async function removePax(ride,id){
+  await db("DELETE","passengers?id=eq."+id);
+  const {stops,pax}=await load(ride);
+  // apaga paradas pendentes que ficaram sem ninguem
+  for(const s of stops) if(!s.done_at&&!pax.some(p=>p.pickup_stop===s.id||p.dropoff_stop===s.id)) await db("DELETE","stops?id=eq."+s.id);
+  await db("PATCH","stops?ride_id=eq."+ride+"&done_at=is.null",{eta:null});
+}
+async function moveStop(ride,id,d){
+  const {stops,pax}=await load(ride),list=stops.filter(s=>!s.done_at),i=list.findIndex(s=>s.id===id),j=i+d;
+  if(i<0||j<0||j>=list.length)return;
+  [list[i],list[j]]=[list[j],list[i]];
+  if(!validOrder(list,pax)) throw new Error("O embarque de cada passageiro precisa vir antes do destino.");
+  await saveOrder(ride,list,stops);
+}
+
 // ---------- viagem em andamento ----------
 function link(p){
   const phone=p.phone.length<=11?"55"+p.phone:p.phone;
@@ -158,15 +219,24 @@ function trip(){
   h+=stops.map((s,i)=>{
     const isNext=next&&s.id===next.id,a=names(s,"pickup_stop"),b=names(s,"dropoff_stop");
     return '<section class="'+(isNext?"next":"")+'"><b>'+(i+1)+'. '+esc(s.address)+'</b>'+(a?'<p>⬆️ Embarca: <b>'+a+'</b></p>':'')+(b?'<p>⬇️ Desembarca: <b>'+b+'</b></p>':'')+
-      (s.done_at?'Concluída ✓':'<div class="'+(isNext?"big":"")+'" data-eta="'+s.id+'">'+minutes(s)+'</div><button data-waze="'+i+'">Abrir no Waze</button>'+(isNext?'<button class="alt" id="ok">Concluir parada</button>':''))+'</section>';
+      (s.done_at?'Concluída ✓':'<div class="'+(isNext?"big":"")+'" data-eta="'+s.id+'">'+minutes(s)+'</div><button data-waze="'+i+'">Abrir no Waze</button>'+(isNext?'<button class="alt" id="ok">Concluir parada</button>':'')+'<div class="row"><button class="alt" data-move="'+s.id+',-1">▲ Antes</button><button class="alt" data-move="'+s.id+',1">▼ Depois</button></div>')+'</section>';
   }).join("");
-  h+='<section><h2>Passageiros</h2>'+pax.map((p,i)=>'<p><b>'+esc(p.name)+'</b> · '+money(p.amount)+'</p><button data-send="'+i+'">Enviar link no WhatsApp</button><button class="alt" data-warn="'+i+'">Avisar: embarque é o próximo</button>').join("")+'</section><button class="alt" id="end">Encerrar viagem</button>';
+  h+='<section><h2>Passageiros</h2>'+pax.map((p,i)=>'<p><b>'+esc(p.name)+'</b> · '+money(p.amount)+'</p><button data-send="'+i+'">Enviar link no WhatsApp</button><button class="alt" data-warn="'+i+'">Avisar: embarque é o próximo</button><div class="row"><button class="alt" data-copy="'+i+'">Clonar</button><button class="alt" data-cancel="'+i+'">Remover (cancelou)</button></div>').join("")+'</section><section><h2>Incluir passageiro</h2>'+paxFields()+'<button id="include">Incluir na viagem</button></section><button class="alt" id="end">Encerrar viagem</button>';
   main.innerHTML=h;drawMap(stops);
+  const change=async fn=>{try{await fn()}catch(e){alert(e.message)}await home()};
+  document.querySelectorAll("[data-move]").forEach(b=>b.onclick=()=>{const [id,d]=b.dataset.move.split(",");b.disabled=true;change(()=>moveStop(ride.id,id,+d))});
+  document.querySelectorAll("[data-copy]").forEach(b=>b.onclick=()=>{
+    const p=pax[+b.dataset.copy],a=stops.find(s=>s.id===p.pickup_stop),d=stops.find(s=>s.id===p.dropoff_stop);
+    clonePax({amount:p.amount,from:a.address,to:d.address,a,b:d});
+  });
+  document.querySelectorAll("[data-cancel]").forEach(b=>b.onclick=()=>{const p=pax[+b.dataset.cancel];if(!confirm("Remover "+p.name+" da viagem? O link deixa de funcionar."))return;b.disabled=true;change(()=>removePax(ride.id,p.id))});
+  // em caso de erro o formulario continua preenchido
+  on("include",async()=>{await addPax(ride.id,readPax());await home()});
   const gps=()=>$("gps")&&($("gps").textContent=Android.tracking()?"📍 Compartilhando (toque para pausar)":"Iniciar compartilhamento da localização");
   on("reload",home);
   gps();if(!WEB)on("gps",async()=>{Android.tracking()?Android.stop():Android.start(ride.id);setTimeout(gps,800)});
   document.querySelectorAll("[data-waze]").forEach(b=>b.onclick=()=>{const s=stops[+b.dataset.waze];Android.open("https://waze.com/ul?ll="+s.lat+","+s.lng+"&navigate=yes")});
-  document.querySelectorAll("[data-send]").forEach(b=>b.onclick=()=>{const p=pax[+b.dataset.send];Android.open(link(p)+encodeURIComponent("Olá, "+p.name+"! Acompanhe sua carona e veja o Pix: "+PAGE+"#t="+p.token))});
+  document.querySelectorAll("[data-send]").forEach(b=>b.onclick=()=>{const p=pax[+b.dataset.send];Android.open(link(p)+encodeURIComponent("Oi "+p.name+", sou o Rogério Moraes, confirmando sua carona para "+stops.find(s=>s.id===p.dropoff_stop).address+". Acompanhe no dia da carona: "+PAGE+"#t="+p.token))});
   document.querySelectorAll("[data-warn]").forEach(b=>b.onclick=async()=>{try{const p=pax[+b.dataset.warn];await db("PATCH","passengers?id=eq."+p.id,{alerted_at:new Date().toISOString()});Android.open(link(p)+encodeURIComponent("Olá, "+p.name+"! Seu embarque é a próxima parada. "+PAGE+"#t="+p.token))}catch(e){fail(e)}});
   if(next)on("ok",async()=>{if(!confirm("Concluir esta parada?"))return;await db("PATCH","stops?id=eq."+next.id,{done_at:new Date().toISOString()});await home()});
   on("end",async()=>{if(!confirm("Encerrar a viagem? Os links deixam de mostrar a localização."))return;await db("PATCH","rides?id=eq."+ride.id,{active:false});Android.stop();await home()});
